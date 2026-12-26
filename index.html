@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stapler Desk: Merge PDF and JPG to PDF</title>
+<meta name="claude:search" content="A free browser tool that merges PDF files and turns JPG or PNG images into a PDF. Files are processed on the user's device.">
+<meta name="description" content="Merge PDF files or turn JPG and PNG images into a PDF, free, right in your browser.">
+<style>
+:root{--bg:#f3f5fb;--card:#fff;--ink:#172033;--line:#c9d0e3;--accent:#2b4bd8;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111625;--card:#1b2236;--ink:#e9edf8;--line:#3a456a;--accent:#8ea2ff;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:60rem;margin:auto;padding:1.5rem 1rem}
+h1{font-size:2.2rem;margin:0}
+section{background:var(--card);border:1px solid var(--line);border-top:6px solid var(--accent);border-radius:10px;padding:1rem;margin:1.25rem 0}
+h2{margin:0 0 .5rem}
+select,input[type=text]{width:100%;font:inherit;padding:.5rem}
+input[type=file]{width:100%;border:2px dashed var(--line);border-radius:8px;padding:1rem;font:inherit}
+button{margin-top:.75rem;background:var(--accent);color:var(--bg);border:0;border-radius:8px;padding:.7rem 1.2rem;font:700 1rem system-ui;cursor:pointer}
+button:disabled{opacity:.6}
+li{overflow-wrap:anywhere}
+h1,h1+p{text-align:center}
+nav{display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:.75rem;margin-top:1.5rem}
+nav button{margin:0;text-align:left;background:var(--card);color:var(--ink);border:1px solid var(--line);padding:1rem;font-weight:400}
+nav button span{display:block;font-size:1.8rem}
+nav button strong{display:block;margin:.25rem 0}
+nav button[aria-pressed=true]{border:2px solid var(--accent)}
+section[hidden]{display:none}
+</style>
+<style>
+/* phone and desktop */
+input,select,textarea,button{max-width:100%;min-height:44px}
+body{overflow-wrap:break-word}
+@media (max-width:480px){nav{grid-template-columns:repeat(2,minmax(0,1fr))!important}nav button{padding:.7rem!important}h1{font-size:1.7rem!important}}
+@media (min-width:900px){body>h1,body>p,body>select,body>label,body>div,body>button,body>input,body>progress{text-align:left}}
+</style>
+</head>
+<body>
+<main>
+<h1>Stapler Desk</h1>
+<p>Join PDFs or turn pictures into a PDF. Your files stay on your device.</p>
+
+<p style="text-align:center"><a href="everyday.html" style="color:var(--accent)">Everyday tools →</a> · <a href="convert.html" style="color:var(--accent)">Converters →</a></p>
+<nav id="grid" aria-label="PDF tools"></nav>
+<section>
+<h2>Merge PDF</h2>
+<input id="pdfs" type="file" accept="application/pdf,.pdf" multiple aria-label="Choose PDF files">
+<ol id="pdfList"></ol>
+<button id="merge">Merge and download</button>
+<p id="pdfMsg" role="status"></p>
+</section>
+
+<section>
+<h2>JPG to PDF</h2>
+<input id="imgs" type="file" accept="image/jpeg,image/png" multiple aria-label="Choose JPG or PNG images">
+<ol id="imgList"></ol>
+<button id="convert">Make PDF and download</button>
+<p id="imgMsg" role="status"></p>
+</section>
+
+<section>
+<h2>Edit pages</h2>
+<input id="one" type="file" accept="application/pdf,.pdf" aria-label="Choose one PDF">
+<p><select id="act" aria-label="Action">
+<option value="keep">Split, extract or reorder pages</option>
+<option value="remove">Remove pages</option>
+<option value="rotate">Rotate pages</option>
+<option value="number">Add page numbers</option>
+<option value="mark">Add watermark</option>
+<option value="jpg">PDF to JPG</option>
+<option value="size">Resize pages</option>
+<option value="zip">Compress PDF</option>
+</select></p>
+<p id="levelRow" hidden><label>Compression (text will no longer be selectable)<select id="level"><option value="1.5,0.75">Balanced</option><option value="2,0.85">Better quality, larger file</option><option value="1,0.6">Smaller file, lower quality</option></select></label></p>
+<p id="paperRow" hidden><label>Paper size<select id="paper"><option value="612,792">US Letter</option><option value="595.28,841.89">A4</option><option value="612,1008">US Legal</option></select></label></p>
+<p><label>Pages, such as 3,1,5-7 (blank means all)<input id="range" type="text"></label></p>
+<p><label>Watermark text (English letters)<input id="mark" type="text"></label></p>
+<button id="run">Run and download</button>
+<p id="oneMsg" role="status"></p>
+</section>
+
+<p>Files are added in the order listed.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+
+function save(bytes,name){
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
+  a.download=name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+
+function tool(input,list,button,msg,min,name,add){
+  $(input).addEventListener("change",()=>{
+    $(list).replaceChildren(...[...$(input).files].map(f=>{
+      const li=document.createElement("li");li.textContent=f.name;return li;
+    }));
+    $(msg).textContent="";
+  });
+  $(button).addEventListener("click",async()=>{
+    const files=[...$(input).files];
+    if(files.length<min){$(msg).textContent="Choose at least "+min+(min>1?" files.":" file.");return}
+    $(button).disabled=true;
+    $(msg).textContent="Working…";
+    let current="";
+    try{
+      const out=await PDFLib.PDFDocument.create();
+      for(const f of files){current=f.name;await add(out,f)}
+      current="";
+      save(await out.save(),name);
+      $(msg).textContent="Done. Check your downloads.";
+    }catch(e){
+      $(msg).textContent=window.PDFLib
+        ?"Couldn’t process "+(current||"the files")+". It may be damaged or password-protected."
+        :"The PDF library didn’t load. Check your internet connection and reload.";
+    }
+    $(button).disabled=false;
+  });
+}
+
+tool("pdfs","pdfList","merge","pdfMsg",2,"merged.pdf",async(out,f)=>{
+  const src=await PDFLib.PDFDocument.load(await f.arrayBuffer());
+  (await out.copyPages(src,src.getPageIndices())).forEach(p=>out.addPage(p));
+});
+
+tool("imgs","imgList","convert","imgMsg",1,"images.pdf",async(out,f)=>{
+  // Redraw on a canvas so phone photos keep the right way up
+  const bmp=await createImageBitmap(f,{imageOrientation:"from-image"});
+  const c=document.createElement("canvas");
+  c.width=bmp.width;c.height=bmp.height;
+  const x=c.getContext("2d");
+  x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);
+  x.drawImage(bmp,0,0);
+  const img=await out.embedJpg(c.toDataURL("image/jpeg",0.92));
+  const k=Math.min(1,842/Math.max(img.width,img.height));
+  const w=img.width*k,h=img.height*k;
+  out.addPage([w,h]).drawImage(img,{x:0,y:0,width:w,height:h});
+});
+const tools=[["🧩","Merge PDF","Join files into one",0],["🖼️","JPG to PDF","Turn pictures into a PDF",1],["✂️","Split PDF","Extract or reorder pages",2,"keep"],["🗑️","Remove pages","Delete pages you don’t need",2,"remove"],["🔄","Rotate PDF","Turn pages a quarter turn",2,"rotate"],["🔢","Page numbers","Number your pages",2,"number"],["💧","Watermark","Stamp text on pages",2,"mark"],["📷","PDF to JPG","Save pages as pictures",2,"jpg"],["📐","Resize pages","Letter, A4 or Legal",2,"size"],["🗜️","Compress PDF","Make scanned files smaller",2,"zip"]];
+const panels=[...document.querySelectorAll("section")];
+panels.forEach(p=>p.hidden=true);
+tools.forEach(([icon,name,text,panel,act])=>{
+  const b=document.createElement("button");
+  b.type="button";b.setAttribute("aria-pressed","false");
+  b.innerHTML="<span aria-hidden='true'>"+icon+"</span><strong>"+name+"</strong>"+text;
+  b.onclick=()=>{
+    [...$("grid").children].forEach(x=>x.setAttribute("aria-pressed",x===b));
+    panels.forEach((p,i)=>p.hidden=i!==panel);
+    if(act){$("act").value=act;$("paperRow").hidden=act!=="size";$("levelRow").hidden=act!=="zip";$("range").parentElement.parentElement.hidden=act==="zip";if(act==="zip")$("range").value="";$("oneMsg").textContent="";panels[2].querySelector("h2").textContent=name;$("act").parentElement.hidden=true;$("mark").parentElement.parentElement.hidden=act!=="mark"}
+    panels[panel].scrollIntoView({behavior:"smooth"});
+  };
+  $("grid").append(b);
+});
+const more=document.createElement("button");
+more.type="button";
+more.innerHTML="<span aria-hidden='true'>🔁</span><strong>Converters</strong>Word, Excel, PowerPoint and HTML";
+more.onclick=()=>location.href="convert.html";
+$("grid").append(more);
+const send=document.createElement("button");
+send.type="button";
+send.innerHTML="<span aria-hidden='true'>📤</span><strong>Send large file</strong>Up to 10 GB, browser to browser";
+send.onclick=()=>location.href="send.html";
+$("grid").append(send);
+const extra=document.createElement("button");
+extra.type="button";
+extra.innerHTML="<span aria-hidden='true'>🧰</span><strong>More PDF tools</strong>Crop, sign, scan, OCR and compare";
+extra.onclick=()=>location.href="more.html";
+$("grid").append(extra);
+function pick(text,n){
+  if(!text.trim())return [...Array(n).keys()];
+  return text.split(",").flatMap(part=>{
+    const m=part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+    const a=m&&+m[1],b=m&&+(m[2]||m[1]);
+    if(!m||a<1||b>n||a>b)throw new Error("Use page numbers from 1 to "+n+".");
+    return Array.from({length:b-a+1},(_,i)=>a-1+i);
+  });
+}
+function download(url,name){
+  const a=document.createElement("a");a.href=url;a.download=name;
+  document.body.appendChild(a);a.click();a.remove();
+}
+async function compress(data){
+  pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const before=data.byteLength;
+  const doc=await pdfjsLib.getDocument({data,isEvalSupported:false}).promise;
+  const out=await PDFLib.PDFDocument.create();
+  const [scale,quality]=$("level").value.split(",").map(Number);
+  for(let i=1;i<=doc.numPages;i++){
+    const page=await doc.getPage(i),size=page.getViewport({scale:1}),view=page.getViewport({scale});
+    const c=document.createElement("canvas");c.width=view.width;c.height=view.height;
+    await page.render({canvasContext:c.getContext("2d"),viewport:view}).promise;
+    const img=await out.embedJpg(c.toDataURL("image/jpeg",quality));
+    out.addPage([size.width,size.height]).drawImage(img,{x:0,y:0,width:size.width,height:size.height});
+  }
+  const bytes=await out.save();
+  if(bytes.length>=before)return "This file can’t be made smaller this way. Keep your original.";
+  save(bytes,"compressed.pdf");
+  const mb=n=>(n/1048576).toFixed(2)+" MB";
+  return "Done: "+mb(before)+" → "+mb(bytes.length);
+}
+async function toJpg(data,range){
+  pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const doc=await pdfjsLib.getDocument({data,isEvalSupported:false}).promise;
+  for(const i of pick(range,doc.numPages)){
+    const page=await doc.getPage(i+1),view=page.getViewport({scale:2});
+    const c=document.createElement("canvas");c.width=view.width;c.height=view.height;
+    await page.render({canvasContext:c.getContext("2d"),viewport:view}).promise;
+    download(c.toDataURL("image/jpeg",0.92),"page-"+(i+1)+".jpg");
+  }
+}
+$("run").addEventListener("click",async()=>{
+  const f=$("one").files[0],act=$("act").value,range=$("range").value,msg=$("oneMsg");
+  if(!f){msg.textContent="Choose a PDF file.";return}
+  if(act==="mark"&&!$("mark").value.trim()){msg.textContent="Type the watermark text.";return}
+  if(act==="remove"&&!range.trim()){msg.textContent="Type the pages to remove.";return}
+  $("run").disabled=true;msg.textContent="Working…";
+  try{
+    const data=await f.arrayBuffer();
+    if(act==="zip"){msg.textContent=await compress(data);$("run").disabled=false;return}
+    if(act==="jpg")await toJpg(data,range);
+    else{
+      const L=PDFLib,src=await L.PDFDocument.load(data),n=src.getPageCount();
+      const chosen=pick(range,n);
+      let order=[...Array(n).keys()];
+      if(act==="keep")order=chosen;
+      if(act==="remove")order=order.filter(i=>!chosen.includes(i));
+      if(!order.length)throw new Error("You can’t remove every page.");
+      const out=await L.PDFDocument.create();
+      const pages=await out.copyPages(src,order);
+      const font=await out.embedFont(L.StandardFonts.Helvetica);
+      pages.forEach((p,i)=>{
+        out.addPage(p);
+        const {width,height}=p.getSize();
+        if(act==="rotate"&&chosen.includes(i))p.setRotation(L.degrees((p.getRotation().angle+90)%360));
+        if(act==="number"&&chosen.includes(i))p.drawText(String(i+1),{x:width/2,y:20,size:12,font});
+        if(act==="mark"&&chosen.includes(i))p.drawText($("mark").value,{x:width*0.15,y:height*0.3,size:48,font,rotate:L.degrees(45),opacity:0.25});
+      });
+      if(act==="size")out.getPages().forEach((p,i)=>{
+        if(!chosen.includes(i))return;
+        let [W,H]=$("paper").value.split(",").map(Number);
+        const {width,height}=p.getSize();
+        if(width>height)[W,H]=[H,W];
+        const k=Math.min(W/width,H/height);
+        p.scale(k,k);
+        const box=p.getMediaBox(),x=box.x-(W-box.width)/2,y=box.y-(H-box.height)/2;
+        p.setMediaBox(x,y,W,H);p.setCropBox(x,y,W,H);
+      });
+      save(await out.save(),"edited.pdf");
+    }
+    msg.textContent="Done. Check your downloads.";
+  }catch(e){msg.textContent="Couldn’t finish: "+e.message}
+  $("run").disabled=false;
+});
+</script>
+</body>
+</html>

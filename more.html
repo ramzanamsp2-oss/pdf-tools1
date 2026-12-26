@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stapler Desk: More PDF Tools</title>
+<meta name="claude:search" content="Browser PDF tools: crop, add a signature image or text, scan photos to PDF, PDF to Markdown, OCR and text comparison.">
+<style>
+:root{color-scheme:light dark}
+body{max-width:36rem;margin:auto;padding:1.5rem 1rem;font:16px/1.5 system-ui,sans-serif}
+input,select,button{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.6rem;margin:.5rem 0}
+[hidden]{display:none!important}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<style>
+/* phone and desktop */
+input,select,textarea,button{max-width:100%;min-height:44px}
+body{overflow-wrap:break-word}
+@media (max-width:480px){nav{grid-template-columns:repeat(2,minmax(0,1fr))!important}nav button{padding:.7rem!important}h1{font-size:1.7rem!important}}
+@media (min-width:900px){body>h1,body>p,body>select,body>label,body>div,body>button,body>input,body>progress{text-align:left}}
+</style>
+</head>
+<body>
+<p><a href="index.html">← PDF tools</a></p>
+<h1>More PDF tools</h1>
+<select id="mode" aria-label="Tool">
+<option value="crop">Crop PDF</option>
+<option value="sign">Sign PDF (signature picture)</option>
+<option value="text">Add text to PDF</option>
+<option value="scan">Scan to PDF</option>
+<option value="md">PDF to Markdown (text only)</option>
+<option value="ocr">OCR (English, to text file)</option>
+<option value="compare">Compare PDF text</option>
+</select>
+<label>File<input id="file" type="file"></label>
+<label data-for="compare">Second PDF<input id="file2" type="file" accept=".pdf"></label>
+<label data-for="sign">Signature image (PNG or JPG)<input id="sig" type="file" accept="image/png,image/jpeg"></label>
+<label data-for="text">Text (English letters)<input id="words"></label>
+<label data-for="sign text">Page number<input id="page" type="number" value="1" min="1"></label>
+<label data-for="sign text">From left (%)<input id="x" type="number" value="60" min="0" max="100"></label>
+<label data-for="sign text">From bottom (%)<input id="y" type="number" value="10" min="0" max="100"></label>
+<label data-for="crop">Trim from every side (%). Hidden content stays in the file.<input id="trim" type="number" value="5" min="0" max="45"></label>
+<button id="go">Run</button>
+<p id="msg" role="status"></p>
+<pre id="result"></pre>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+function mode(){
+  const m=$("mode").value;
+  document.querySelectorAll("[data-for]").forEach(e=>e.hidden=!e.dataset.for.split(" ").includes(m));
+  const f=$("file");f.value="";f.multiple=m==="scan";f.accept=m==="scan"?"image/jpeg,image/png":".pdf";
+  if(m==="scan")f.setAttribute("capture","environment");else f.removeAttribute("capture");
+  $("msg").textContent=$("result").textContent="";
+}
+$("mode").onchange=mode;mode();
+function save(data,name,type){
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;
+  document.body.appendChild(a);a.click();a.remove();
+}
+const savePdf=async(doc,name)=>save(await doc.save(),name,"application/pdf");
+async function open(file){
+  pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const d=await pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise;
+  return Promise.all([...Array(d.numPages)].map((_,i)=>d.getPage(i+1)));
+}
+async function text(file){
+  const out=[];
+  for(const p of await open(file))out.push((await p.getTextContent()).items.map(i=>i.str+(i.hasEOL?"\n":"")).join(""));
+  return out;
+}
+const load=async f=>PDFLib.PDFDocument.load(await f.arrayBuffer());
+function pageOf(doc){
+  const n=+$("page").value;
+  if(!Number.isInteger(n)||n<1||n>doc.getPageCount())throw new Error("That page doesn’t exist.");
+  return doc.getPage(n-1);
+}
+const spot=p=>{const b=p.getCropBox();return{x:b.x+b.width*$("x").value/100,y:b.y+b.height*$("y").value/100}};
+const run={
+  async crop(f){
+    const t=+$("trim").value/100;
+    if(!(t>=0&&t<=.45))throw new Error("Trim must be from 0 to 45.");
+    const d=await load(f);
+    d.getPages().forEach(p=>{const b=p.getCropBox();p.setCropBox(b.x+b.width*t,b.y+b.height*t,b.width*(1-2*t),b.height*(1-2*t))});
+    await savePdf(d,"cropped.pdf");
+  },
+  async sign(f){
+    const s=$("sig").files[0];if(!s)throw new Error("Choose a signature image.");
+    const d=await load(f),p=pageOf(d),bytes=await s.arrayBuffer();
+    const img=s.type==="image/png"?await d.embedPng(bytes):await d.embedJpg(bytes);
+    const w=p.getCropBox().width*.25;
+    p.drawImage(img,{...spot(p),width:w,height:w*img.height/img.width});
+    await savePdf(d,"signed.pdf");
+  },
+  async text(f){
+    if(!$("words").value.trim())throw new Error("Type some text.");
+    const d=await load(f),p=pageOf(d);
+    p.drawText($("words").value,{...spot(p),size:14});
+    await savePdf(d,"edited.pdf");
+  },
+  async scan(){
+    const d=await PDFLib.PDFDocument.create();
+    for(const f of $("file").files){
+      const bmp=await createImageBitmap(f,{imageOrientation:"from-image"}),c=document.createElement("canvas");
+      c.width=bmp.width;c.height=bmp.height;c.getContext("2d").drawImage(bmp,0,0);
+      const img=await d.embedJpg(c.toDataURL("image/jpeg",.9)),k=842/Math.max(img.width,img.height);
+      d.addPage([img.width*k,img.height*k]).drawImage(img,{x:0,y:0,width:img.width*k,height:img.height*k});
+    }
+    await savePdf(d,"scan.pdf");
+  },
+  async md(f){
+    const pages=await text(f);
+    if(!pages.join("").trim())throw new Error("No selectable text. Try OCR.");
+    save(pages.map((t,i)=>"## Page "+(i+1)+"\n\n"+t).join("\n\n"),"document.md","text/markdown");
+  },
+  async ocr(f){
+    let all="";
+    for(const p of await open(f)){
+      const v=p.getViewport({scale:2}),c=document.createElement("canvas");c.width=v.width;c.height=v.height;
+      await p.render({canvasContext:c.getContext("2d"),viewport:v}).promise;
+      all+=(await Tesseract.recognize(c,"eng")).data.text+"\n";
+    }
+    save(all,"ocr.txt","text/plain");
+  },
+  async compare(f){
+    const g=$("file2").files[0];if(!g)throw new Error("Choose the second PDF.");
+    const lines=async x=>(await text(x)).join("\n").split("\n").map(l=>l.trim()).filter(Boolean);
+    const a=await lines(f),b=await lines(g),A=new Set(a),B=new Set(b);
+    if(!a.length||!b.length)throw new Error("Both PDFs need selectable text.");
+    const diff=[...a.filter(l=>!B.has(l)).map(l=>"Only in first: "+l),...b.filter(l=>!A.has(l)).map(l=>"Only in second: "+l)];
+    $("result").textContent=diff.join("\n")||"No different lines found. Layout, images and line order weren’t checked.";
+  }
+};
+$("go").onclick=async()=>{
+  const f=$("file").files[0];
+  if(!f){$("msg").textContent="Choose a file.";return}
+  $("go").disabled=true;$("msg").textContent="Working…";
+  try{await run[$("mode").value](f);$("msg").textContent="Done."}
+  catch(e){$("msg").textContent="Couldn’t finish: "+e.message}
+  $("go").disabled=false;
+};
+</script>
+</body>
+</html>

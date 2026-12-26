@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stapler Desk: Send Large Files</title>
+<meta name="claude:search" content="Send a large file directly from one browser to another with a share link. Both people keep the page open.">
+<style>
+:root{color-scheme:light dark}
+body{max-width:36rem;margin:auto;padding:1.5rem 1rem;font:16px/1.5 system-ui,sans-serif}
+input,button,progress{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.6rem;margin:.7rem 0}
+progress{padding:0;height:1.2rem}
+</style>
+<style>
+/* phone and desktop */
+input,select,textarea,button{max-width:100%;min-height:44px}
+body{overflow-wrap:break-word}
+@media (max-width:480px){nav{grid-template-columns:repeat(2,minmax(0,1fr))!important}nav button{padding:.7rem!important}h1{font-size:1.7rem!important}}
+@media (min-width:900px){body>h1,body>p,body>select,body>label,body>div,body>button,body>input,body>progress{text-align:left}}
+</style>
+</head>
+<body>
+<p><a href="index.html">← PDF tools</a></p>
+<h1>Send a large file</h1>
+<p>Both people must keep this page open. The receiver needs Chrome or Edge on a computer.</p>
+<div id="sender"><input id="file" type="file" aria-label="Choose a file"><button id="share">Create share link</button><input id="link" readonly hidden aria-label="Share link"></div>
+<button id="get" hidden>Choose where to save and download</button>
+<progress id="bar" max="1" value="0"></progress>
+<p id="msg" role="status"></p>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),say=t=>$("msg").textContent=t;
+const CHUNK=65536,WINDOW=64*1048576,sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const to=location.hash.slice(1);
+
+function progress(done,size,start){
+  $("bar").value=size?done/size:1;
+  const speed=done/1048576/((Date.now()-start)/1000||1);
+  say((done/1048576).toFixed(0)+" of "+(size/1048576).toFixed(0)+" MB, "+speed.toFixed(1)+" MB/s");
+}
+
+$("share").onclick=()=>{
+  const file=$("file").files[0];
+  if(!file){say("Choose a file.");return}
+  if(file.size>10*1024**3){say("The limit is 10 GB.");return}
+  $("share").disabled=true;
+  const peer=new Peer(crypto.randomUUID());
+  let busy=false;
+  peer.on("error",e=>say("Connection problem: "+e.type));
+  peer.on("open",id=>{
+    $("link").hidden=false;$("link").value=location.href.split("#")[0]+"#"+id;$("link").select();
+    say("Send this link to one person you trust.");
+  });
+  peer.on("connection",c=>{
+    if(busy){c.close();return}
+    busy=true;let acked=0;
+    c.on("open",()=>c.send(JSON.stringify({name:file.name,size:file.size})));
+    c.on("close",()=>{busy=false});
+    c.on("data",async d=>{
+      const m=JSON.parse(d);
+      if(m.ack!==undefined)acked=m.ack;
+      if(!m.ready)return;
+      const start=Date.now();
+      for(let at=0;at<file.size;){
+        const buf=await file.slice(at,at+CHUNK*16).arrayBuffer();
+        for(let i=0;i<buf.byteLength;i+=CHUNK){
+          while(c.open&&(c.dataChannel.bufferedAmount>8*1048576||at+i-acked>WINDOW))await sleep(20);
+          if(!c.open){say("The receiver disconnected.");return}
+          c.send(buf.slice(i,i+CHUNK));
+        }
+        at+=buf.byteLength;progress(at,file.size,start);
+      }
+    });
+  });
+};
+
+if(to){
+  $("sender").hidden=true;say("Connecting…");
+  const peer=new Peer();
+  peer.on("error",e=>say("Connection problem: "+e.type));
+  peer.on("open",()=>{
+    const c=peer.connect(to,{reliable:true,serialization:"raw"});
+    let info,out,got=0,acked=0,start,done=false,queue=Promise.resolve();
+    const finish=async()=>{if(got===info.size&&!done){done=true;await out.close();say("Download complete.")}};
+    c.on("close",()=>{if(!done)say("Disconnected before the file finished.")});
+    c.on("data",d=>{
+      if(typeof d==="string"){
+        info=JSON.parse(d);$("get").hidden=false;
+        say(info.name+" ("+(info.size/1048576).toFixed(1)+" MB)");return;
+      }
+      queue=queue.then(async()=>{
+        await out.write(d);got+=d.byteLength;
+        if(got-acked>=8*1048576||got===info.size){acked=got;c.send(JSON.stringify({ack:got}));progress(got,info.size,start)}
+        await finish();
+      }).catch(e=>say("Couldn’t save: "+e.message));
+    });
+    $("get").onclick=async()=>{
+      if(!window.showSaveFilePicker){say("Please open this link in Chrome or Edge on a computer.");return}
+      try{out=await (await showSaveFilePicker({suggestedName:info.name})).createWritable()}catch(e){return}
+      $("get").hidden=true;start=Date.now();
+      c.send(JSON.stringify({ready:true}));
+      await finish();
+    };
+  });
+}
+</script>
+</body>
+</html>

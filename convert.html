@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stapler Desk: Converters</title>
+<meta name="claude:search" content="Basic browser converters for Word, Excel and HTML files to PDF, and PDF to Word, Excel or PowerPoint.">
+<style>
+:root{color-scheme:light dark}
+body{max-width:36rem;margin:auto;padding:1.5rem 1rem;font:16px/1.5 system-ui,sans-serif}
+select,input,button{display:block;width:100%;box-sizing:border-box;font:inherit;padding:.7rem;margin:.7rem 0}
+iframe{width:100%;height:20rem;background:#fff;border:1px solid #888}
+</style>
+<style>
+/* phone and desktop */
+input,select,textarea,button{max-width:100%;min-height:44px}
+body{overflow-wrap:break-word}
+@media (max-width:480px){nav{grid-template-columns:repeat(2,minmax(0,1fr))!important}nav button{padding:.7rem!important}h1{font-size:1.7rem!important}}
+@media (min-width:900px){body>h1,body>p,body>select,body>label,body>div,body>button,body>input,body>progress{text-align:left}}
+</style>
+</head>
+<body>
+<p><a href="index.html">← PDF tools</a></p>
+<h1>Converters</h1>
+<p>Basic conversions: complex layouts, fonts and images may change or be lost.</p>
+<select id="mode" aria-label="Conversion">
+<option value="word">Word (.docx) to PDF</option>
+<option value="excel">Excel to PDF</option>
+<option value="ppt">PowerPoint (.pptx) to PDF (text only)</option>
+<option value="html">HTML file to PDF</option>
+<option value="pdfword">PDF to Word (text only)</option>
+<option value="pdfexcel">PDF to Excel (text rows)</option>
+<option value="pdfppt">PDF to PowerPoint (pages as pictures)</option>
+</select>
+<input id="file" type="file" aria-label="Choose a file">
+<button id="go">Convert</button>
+<p id="msg" role="status"></p>
+<iframe id="view" sandbox="allow-same-origin allow-modals" title="Preview" hidden></iframe>
+<button id="print" hidden>Save preview as PDF</button>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const accept={word:".docx",excel:".xlsx,.xls,.csv",html:".html,.htm",ppt:".pptx"};
+function setAccept(){$("file").accept=accept[$("mode").value]||".pdf";$("file").value="";$("view").hidden=$("print").hidden=true;$("msg").textContent=""}
+$("mode").onchange=setAccept;setAccept();
+
+function preview(body){
+  // Scripts and outside requests are blocked in the preview
+  $("view").srcdoc="<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\"><style>body{font-family:sans-serif;color:#000}table{border-collapse:collapse}td,th{border:1px solid #888;padding:3px}img{max-width:100%}</style>"+body;
+  $("view").hidden=$("print").hidden=false;
+}
+$("print").onclick=()=>{$("view").contentWindow.focus();$("view").contentWindow.print()};
+
+async function pdfPages(data){
+  pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const doc=await pdfjsLib.getDocument({data,isEvalSupported:false}).promise;
+  return Promise.all(Array.from({length:doc.numPages},(_,i)=>doc.getPage(i+1)));
+}
+async function lines(page){
+  const rows=new Map();
+  for(const it of (await page.getTextContent()).items){
+    if(!it.str.trim())continue;
+    const y=Math.round(it.transform[5]);
+    if(!rows.has(y))rows.set(y,[]);
+    rows.get(y).push(it);
+  }
+  return [...rows].sort((a,b)=>b[0]-a[0]).map(([,r])=>r.sort((a,b)=>a.transform[4]-b.transform[4]).map(i=>i.str));
+}
+function download(blob,name){
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.appendChild(a);a.click();a.remove();
+}
+async function pptText(data){
+  const zip=await JSZip.loadAsync(data);
+  const xml=async p=>new DOMParser().parseFromString(await zip.file(p).async("string"),"application/xml");
+  const tags=(node,name)=>[...node.getElementsByTagName(name)];
+  const rels=new Map(tags(await xml("ppt/_rels/presentation.xml.rels"),"Relationship").map(r=>[r.getAttribute("Id"),r.getAttribute("Target")]));
+  const escape=t=>t.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+  let html="",n=0;
+  for(const id of tags(await xml("ppt/presentation.xml"),"p:sldId")){
+    const target=rels.get(id.getAttribute("r:id")).replace(/^\/?(ppt\/)?/,"ppt/");
+    const paras=tags(await xml(target),"a:p").map(p=>tags(p,"a:t").map(t=>t.textContent).join("")).filter(Boolean);
+    html+="<section style='break-after:page'><h2>Slide "+(++n)+"</h2>"+paras.map(t=>"<p>"+escape(t)+"</p>").join("")+"</section>";
+  }
+  return html;
+}
+const run={
+  ppt:async d=>preview(await pptText(d)),
+  word:async d=>preview((await mammoth.convertToHtml({arrayBuffer:d})).value),
+  excel:async d=>{const b=XLSX.read(d);preview(b.SheetNames.map(n=>XLSX.utils.sheet_to_html(b.Sheets[n])).join("<br>"))},
+  html:async d=>preview(new TextDecoder().decode(d)),
+  pdfword:async d=>{
+    const sections=[];let found=0;
+    for(const p of await pdfPages(d)){
+      const l=await lines(p);found+=l.length;
+      sections.push({children:l.map(r=>new docx.Paragraph(r.join(" ")))});
+    }
+    if(!found)throw new Error("No selectable text. This may be a scanned PDF.");
+    download(await docx.Packer.toBlob(new docx.Document({sections})),"converted.docx");
+  },
+  pdfexcel:async d=>{
+    const rows=[];
+    for(const p of await pdfPages(d))rows.push(...await lines(p));
+    if(!rows.length)throw new Error("No selectable text. This may be a scanned PDF.");
+    const b=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(b,XLSX.utils.aoa_to_sheet(rows),"PDF text");
+    XLSX.writeFile(b,"converted.xlsx");
+  },
+  pdfppt:async d=>{
+    const deck=new PptxGenJS(),pages=await pdfPages(d);
+    const first=pages[0].getViewport({scale:1}),W=10,H=W*first.height/first.width;
+    deck.defineLayout({name:"PDF",width:W,height:H});deck.layout="PDF";
+    for(const p of pages){
+      const v=p.getViewport({scale:2}),c=document.createElement("canvas");
+      c.width=v.width;c.height=v.height;
+      await p.render({canvasContext:c.getContext("2d"),viewport:v}).promise;
+      const k=Math.min(W/v.width,H/v.height);
+      deck.addSlide().addImage({data:c.toDataURL("image/jpeg",0.9),x:0,y:0,w:v.width*k,h:v.height*k});
+    }
+    await deck.writeFile({fileName:"converted.pptx"});
+  }
+};
+$("go").onclick=async()=>{
+  const f=$("file").files[0],mode=$("mode").value;
+  if(!f){$("msg").textContent="Choose a file.";return}
+  $("go").disabled=true;$("msg").textContent="Working…";
+  try{
+    await run[mode](await f.arrayBuffer());
+    $("msg").textContent=accept[mode]?"Check the preview, then save it as PDF.":"Done. Check your downloads.";
+  }catch(e){$("msg").textContent="Couldn’t convert: "+e.message}
+  $("go").disabled=false;
+};
+</script>
+</body>
+</html>
